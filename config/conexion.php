@@ -56,6 +56,8 @@ class ConexionOracle
 
             try {
                 self::$instancia = new PDO($tns, $usuario, $password, $opciones);
+                // Punto decimal fijo para que los precios viajen sin ambigüedad de formato regional
+                self::$instancia->exec("ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,'");
                 self::$modoSimulacion = false;
             } catch (PDOException $e) {
                 self::$modoSimulacion = true;
@@ -128,19 +130,66 @@ class ConexionOracle
         }
     }
 
+    /** Cursores del Avance 2 que sí tienen emulador local (sin Oracle activo). */
+    private const SP_SIMULABLES = [
+        'sp_listar_usuarios_acceso',
+        'sp_listar_estadisticas_roles',
+        'sp_listar_bitacora_accesos',
+    ];
+
+    private static function esSimulable(string $procedimiento): bool
+    {
+        foreach (self::SP_SIMULABLES as $sp) {
+            if (str_contains($procedimiento, $sp)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Enlaza un parámetro IN según su tipo PHP (null, int o texto).
+     */
+    private static function enlazarEntrada(PDOStatement $stmt, string $nombre, mixed &$valor): void
+    {
+        if ($valor === null) {
+            $stmt->bindValue($nombre, null, PDO::PARAM_NULL);
+        } elseif (is_int($valor)) {
+            $stmt->bindParam($nombre, $valor, PDO::PARAM_INT);
+        } else {
+            $valor = (string)$valor;
+            $stmt->bindParam($nombre, $valor, PDO::PARAM_STR);
+        }
+    }
+
     /**
      * Ejecuta un procedimiento almacenado que retorna un SYS_REFCURSOR (cero SELECT directos).
+     * El cursor debe ser el ÚLTIMO parámetro del procedimiento.
      *
-     * @param string $procedimiento Nombre del procedimiento (ej. 'bike_owner.sp_listar_usuarios_acceso')
+     * @param string            $procedimiento Ej. 'bike_owner.sp_listar_clientes'
+     * @param array<int, mixed> $entradas      Parámetros IN, en el orden del procedimiento (null permitido)
      * @return array<int, array<string, mixed>>
      */
-    public static function ejecutarCursor(string $procedimiento): array
+    public static function ejecutarCursor(string $procedimiento, array $entradas = []): array
     {
+        $simulable = $entradas === [] && self::esSimulable($procedimiento);
+        $entradas  = array_values($entradas);
+
         try {
             $pdo = self::obtenerConexion();
-            $sql = sprintf('BEGIN %s(:p_cursor); END;', $procedimiento);
 
-            $stmt = $pdo->prepare($sql);
+            $marcadores = [];
+            foreach (array_keys($entradas) as $i) {
+                $marcadores[] = ':e' . $i;
+            }
+            $marcadores[] = ':p_cursor';
+
+            $stmt = $pdo->prepare(sprintf('BEGIN %s(%s); END;', $procedimiento, implode(', ', $marcadores)));
+            foreach ($entradas as $i => &$valor) {
+                self::enlazarEntrada($stmt, ':e' . $i, $valor);
+            }
+            unset($valor);
+
             $cursor = null;
             $stmt->bindParam(':p_cursor', $cursor, PDO::PARAM_STMT);
             $stmt->execute();
@@ -151,22 +200,74 @@ class ConexionOracle
                 $cursor->closeCursor();
                 return $filas;
             }
+            return [];
         } catch (Throwable $pdoCursorError) {
-            if (function_exists('oci_connect') && !self::$modoSimulacion) {
+            error_log('[BikeStore cursor PDO] ' . $procedimiento . ': ' . $pdoCursorError->getMessage());
+
+            if (function_exists('oci_connect')) {
                 try {
-                    return self::ejecutarCursorOci8($procedimiento);
+                    return self::ejecutarCursorOci8($procedimiento, $entradas);
                 } catch (Throwable $ociErr) {
-                    self::$modoSimulacion = true;
+                    error_log('[BikeStore cursor OCI8] ' . $procedimiento . ': ' . $ociErr->getMessage());
                 }
             }
-            self::$modoSimulacion = true;
-            return self::emularCursor($procedimiento);
-        }
 
-        return self::emularCursor($procedimiento);
+            if ($simulable) {
+                self::$modoSimulacion = true;
+                return self::emularCursor($procedimiento);
+            }
+
+            // Los procedimientos nuevos (Clientes, Productos, Órdenes...) NO se simulan:
+            // si fallan, el error debe verse para poder corregirlo.
+            throw new RuntimeException('No se pudo ejecutar ' . $procedimiento . ': ' . $pdoCursorError->getMessage());
+        }
     }
 
-    private static function ejecutarCursorOci8(string $procedimiento): array
+    /**
+     * Ejecuta un procedimiento almacenado con parámetros IN y OUT (sin cursor).
+     * Los parámetros OUT van después de los IN, en el orden del procedimiento.
+     *
+     * @param array<int, mixed> $entradas Parámetros IN (null permitido)
+     * @param array<string,int> $salidas  Parámetros OUT: nombre => longitud máxima en caracteres
+     * @return array<string, string>      Valores OUT por nombre (todos como texto)
+     */
+    public static function ejecutarSp(string $procedimiento, array $entradas = [], array $salidas = []): array
+    {
+        $pdo      = self::obtenerConexion();
+        $entradas = array_values($entradas);
+
+        $marcadores = [];
+        foreach (array_keys($entradas) as $i) {
+            $marcadores[] = ':e' . $i;
+        }
+        foreach (array_keys($salidas) as $nombre) {
+            $marcadores[] = ':' . $nombre;
+        }
+
+        $stmt = $pdo->prepare(sprintf('BEGIN %s(%s); END;', $procedimiento, implode(', ', $marcadores)));
+
+        foreach ($entradas as $i => &$valor) {
+            self::enlazarEntrada($stmt, ':e' . $i, $valor);
+        }
+        unset($valor);
+
+        $resultado = [];
+        foreach ($salidas as $nombre => $longitud) {
+            $resultado[$nombre] = '';
+            $stmt->bindParam(':' . $nombre, $resultado[$nombre], PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, $longitud);
+        }
+
+        $stmt->execute();
+
+        return $resultado;
+    }
+
+    /**
+     * Respaldo OCI8 para cursores (cuando PDO_OCI no maneja bien el SYS_REFCURSOR).
+     *
+     * @param array<int, mixed> $entradas
+     */
+    private static function ejecutarCursorOci8(string $procedimiento, array $entradas = []): array
     {
         $cadena = sprintf(
             '//%s:%s/%s',
@@ -183,12 +284,28 @@ class ConexionOracle
             throw new RuntimeException('Error OCI8 Cursor: ' . ($err['message'] ?? 'Desconocido'));
         }
 
-        $sql  = sprintf('BEGIN %s(:p_cursor); END;', $procedimiento);
-        $stmt = oci_parse($conn, $sql);
+        oci_execute(oci_parse($conn, "ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,'"));
+
+        $marcadores = [];
+        foreach (array_keys($entradas) as $i) {
+            $marcadores[] = ':e' . $i;
+        }
+        $marcadores[] = ':p_cursor';
+
+        $stmt      = oci_parse($conn, sprintf('BEGIN %s(%s); END;', $procedimiento, implode(', ', $marcadores)));
         $refCursor = oci_new_cursor($conn);
 
+        $valores = [];
+        foreach ($entradas as $i => $valor) {
+            $valores[$i] = $valor === null ? null : (string)$valor;
+            oci_bind_by_name($stmt, ':e' . $i, $valores[$i], -1);
+        }
         oci_bind_by_name($stmt, ':p_cursor', $refCursor, -1, OCI_B_CURSOR);
-        oci_execute($stmt);
+
+        if (!oci_execute($stmt)) {
+            $err = oci_error($stmt);
+            throw new RuntimeException('Error OCI8: ' . ($err['message'] ?? 'Desconocido'));
+        }
         oci_execute($refCursor);
 
         $resultados = [];
