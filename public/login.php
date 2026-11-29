@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['total_accesos']   = (int)$totalAccesos;
                 $_SESSION['resultado_login'] = $resultado;
 
-                header('Location: listado_accesos.php');
+                header('Location: index.php');
                 exit;
             } else {
                 $mensajeError = $resultado !== '' ? $resultado : 'Credenciales inválidas.';
