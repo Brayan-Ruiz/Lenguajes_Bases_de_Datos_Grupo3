@@ -37,3 +37,183 @@ CREATE INDEX IF NOT EXISTS ix_detalle_precio ON bike_detalle_orden (precio_id);
 CREATE INDEX IF NOT EXISTS ix_precio_producto ON bike_precio (producto_id);
 CREATE INDEX IF NOT EXISTS ix_inventario_producto ON bike_inventario (producto_id);
 
+
+-- funciones de apoyo
+CREATE OR REPLACE PACKAGE pkg_util AS
+    FUNCTION fn_id_estado (p_nombre IN VARCHAR2) RETURN NUMBER;
+    FUNCTION fn_precio_vigente_id (p_producto_id IN NUMBER) RETURN NUMBER;
+END pkg_util;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_util AS
+    FUNCTION fn_id_estado (p_nombre IN VARCHAR2) RETURN NUMBER IS
+        v_id NUMBER;
+    BEGIN
+        SELECT id_estado INTO v_id
+          FROM bike_estados
+         WHERE nombre_estado = UPPER(TRIM(p_nombre));
+        RETURN v_id;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RAISE_APPLICATION_ERROR(-20001, 'estado no existe: ' || p_nombre);
+    END fn_id_estado;
+
+    FUNCTION fn_precio_vigente_id (p_producto_id IN NUMBER) RETURN NUMBER IS
+        v_precio_id NUMBER;
+    BEGIN
+        SELECT MAX(p.precio_id) INTO v_precio_id
+          FROM bike_precio p
+          JOIN bike_tipo_precio t ON t.tipo_precio_id = p.tipo_precio_id
+         WHERE p.producto_id = p_producto_id
+           AND t.nombre_tipo = 'VENTA'
+           AND p.fecha_fin IS NULL;
+        RETURN v_precio_id;
+    END fn_precio_vigente_id;
+END pkg_util;
+/
+
+-- consultas de inventario
+CREATE OR REPLACE PACKAGE pkg_inventario AS
+    FUNCTION fn_stock_disponible (p_tienda_id IN NUMBER, p_producto_id IN NUMBER) RETURN NUMBER;
+    PROCEDURE sp_productos_bajo_stock (p_minimo IN NUMBER, p_cursor OUT SYS_REFCURSOR);
+    PROCEDURE sp_listar_auditoria_precios (p_producto_id IN NUMBER, p_cursor OUT SYS_REFCURSOR);
+END pkg_inventario;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_inventario AS
+    FUNCTION fn_stock_disponible (p_tienda_id IN NUMBER, p_producto_id IN NUMBER) RETURN NUMBER IS
+        v_cantidad NUMBER;
+    BEGIN
+        SELECT cantidad_disponible INTO v_cantidad
+          FROM bike_inventario
+         WHERE tienda_id = p_tienda_id
+           AND producto_id = p_producto_id;
+        RETURN v_cantidad;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RETURN 0;
+    END fn_stock_disponible;
+
+    PROCEDURE sp_productos_bajo_stock (p_minimo IN NUMBER, p_cursor OUT SYS_REFCURSOR) IS
+    BEGIN
+        OPEN p_cursor FOR
+            SELECT t.nombre_tienda, p.codigo_producto, p.nombre_producto, i.cantidad_disponible
+              FROM bike_inventario i
+              JOIN bike_tienda t   ON t.tienda_id = i.tienda_id
+              JOIN bike_producto p ON p.producto_id = i.producto_id
+             WHERE i.cantidad_disponible <= p_minimo
+             ORDER BY i.cantidad_disponible, t.nombre_tienda;
+    END sp_productos_bajo_stock;
+
+    PROCEDURE sp_listar_auditoria_precios (p_producto_id IN NUMBER, p_cursor OUT SYS_REFCURSOR) IS
+    BEGIN
+        OPEN p_cursor FOR
+            SELECT a.auditoria_id, p.nombre_producto, a.precio, a.accion,
+                   TO_CHAR(a.fecha_inicio, 'YYYY-MM-DD HH24:MI:SS') AS fecha_inicio,
+                   TO_CHAR(a.fecha_fin, 'YYYY-MM-DD HH24:MI:SS') AS fecha_fin,
+                   a.usuario_bd,
+                   TO_CHAR(a.fecha_registro, 'YYYY-MM-DD HH24:MI:SS') AS fecha_registro
+              FROM bike_auditoria_precios a
+              JOIN bike_producto p ON p.producto_id = a.producto_id
+             WHERE p_producto_id IS NULL OR a.producto_id = p_producto_id
+             ORDER BY a.auditoria_id DESC;
+    END sp_listar_auditoria_precios;
+END pkg_inventario;
+/
+
+-- reportes de ventas
+CREATE OR REPLACE PACKAGE pkg_ventas AS
+    FUNCTION fn_total_orden (p_orden_id IN NUMBER) RETURN NUMBER;
+    PROCEDURE sp_reporte_ventas_tienda (p_fecha_inicio IN DATE, p_fecha_fin IN DATE, p_cursor OUT SYS_REFCURSOR);
+    PROCEDURE sp_listar_facturas (p_cursor OUT SYS_REFCURSOR);
+END pkg_ventas;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_ventas AS
+    FUNCTION fn_total_orden (p_orden_id IN NUMBER) RETURN NUMBER IS
+        v_total NUMBER(12,2);
+    BEGIN
+        SELECT NVL(SUM(d.cantidad * p.precio), 0) INTO v_total
+          FROM bike_detalle_orden d
+          JOIN bike_precio p ON p.precio_id = d.precio_id
+         WHERE d.orden_id = p_orden_id;
+        RETURN v_total;
+    END fn_total_orden;
+
+    PROCEDURE sp_reporte_ventas_tienda (p_fecha_inicio IN DATE, p_fecha_fin IN DATE, p_cursor OUT SYS_REFCURSOR) IS
+    BEGIN
+        OPEN p_cursor FOR
+            SELECT t.tienda_id, t.nombre_tienda,
+                   COUNT(f.factura_id) AS cantidad_facturas,
+                   NVL(SUM(f.total_factura), 0) AS total_vendido
+              FROM bike_tienda t
+              LEFT JOIN bike_orden o ON o.tienda_id = t.tienda_id
+              LEFT JOIN bike_facturacion f
+                ON f.orden_id = o.orden_id
+               AND f.fecha_factura >= TRUNC(p_fecha_inicio)
+               AND f.fecha_factura <  TRUNC(p_fecha_fin) + 1
+             GROUP BY t.tienda_id, t.nombre_tienda
+             ORDER BY total_vendido DESC;
+    END sp_reporte_ventas_tienda;
+
+    PROCEDURE sp_listar_facturas (p_cursor OUT SYS_REFCURSOR) IS
+    BEGIN
+        OPEN p_cursor FOR
+            SELECT f.factura_id, f.orden_id,
+                   c.nombre || ' ' || c.apellido_paterno AS cliente,
+                   t.nombre_tienda,
+                   TO_CHAR(f.fecha_factura, 'YYYY-MM-DD HH24:MI:SS') AS fecha_factura,
+                   f.total_factura
+              FROM bike_facturacion f
+              JOIN bike_orden o    ON o.orden_id = f.orden_id
+              JOIN bike_clientes c ON c.cliente_id = o.cliente_id
+              JOIN bike_tienda t   ON t.tienda_id = o.tienda_id
+             ORDER BY f.factura_id DESC;
+    END sp_listar_facturas;
+END pkg_ventas;
+/
+
+-- control de acceso
+CREATE OR REPLACE PACKAGE pkg_seguridad AS
+    c_max_intentos CONSTANT NUMBER := 5;
+    FUNCTION fn_intentos_restantes (p_username IN VARCHAR2) RETURN NUMBER;
+    PROCEDURE sp_desbloquear_usuario (p_usuario_id IN NUMBER, p_ok OUT NUMBER, p_mensaje OUT VARCHAR2);
+END pkg_seguridad;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_seguridad AS
+    FUNCTION fn_intentos_restantes (p_username IN VARCHAR2) RETURN NUMBER IS
+        v_intentos NUMBER;
+    BEGIN
+        SELECT intentos_fallidos INTO v_intentos
+          FROM bike_usuarios_sistema
+         WHERE username = LOWER(TRIM(p_username));
+        RETURN GREATEST(c_max_intentos - v_intentos, 0);
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RETURN -1;
+    END fn_intentos_restantes;
+
+    PROCEDURE sp_desbloquear_usuario (p_usuario_id IN NUMBER, p_ok OUT NUMBER, p_mensaje OUT VARCHAR2) IS
+    BEGIN
+        p_ok := 0;
+        UPDATE bike_usuarios_sistema
+           SET intentos_fallidos = 0,
+               id_estado = pkg_util.fn_id_estado('ACTIVO')
+         WHERE usuario_id = p_usuario_id;
+
+        IF SQL%ROWCOUNT = 0 THEN
+            p_mensaje := 'usuario no encontrado';
+            RETURN;
+        END IF;
+
+        COMMIT;
+        p_ok := 1;
+        p_mensaje := 'usuario desbloqueado';
+    EXCEPTION
+        WHEN OTHERS THEN
+            ROLLBACK;
+            p_mensaje := 'error al desbloquear usuario: ' || SUBSTR(SQLERRM, 1, 300);
+    END sp_desbloquear_usuario;
+END pkg_seguridad;
+/
