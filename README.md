@@ -13,11 +13,20 @@ bike-store/
 │   └── conexion.php                 # Conexión segura PDO hacia Oracle + soporte de cursores SYS_REFCURSOR
 ├── public/
 │   ├── login.php                    # Inicio de sesión invocando exclusivamente sp_validar_login (IN / OUT)
+│   ├── index.php                    # Menú principal filtrado por rol
+│   ├── clientes.php                 # Mantenimiento CRUD de Clientes (solo SPs)
+│   ├── productos.php                # Mantenimiento CRUD de Productos y precio vigente (solo SPs)
+│   ├── inventario.php               # Consulta y ajuste de existencias por tienda (solo SPs)
+│   ├── ordenes.php                  # Mantenimiento de Órdenes: crear, agregar productos, cambiar estado (solo SPs)
 │   ├── listado_accesos.php          # Listados analíticos y bitácora consumiendo SYS_REFCURSOR y SPs CRUD
+│   ├── assets/bikestore.css         # Estilos compartidos
 │   └── logout.php                   # Cierre seguro de sesión
+├── includes/
+│   └── layout.php                   # Sesión, permisos por rol, CSRF, mensajes flash y plantilla (sin SQL)
 ├── sql/
 │   ├── 01_dcl_usuarios_roles.sql    # Bloque 1: DCL (Esquema bike_owner, roles y usuarios Oracle)
-│   └── 02_ddl_plsql_bikestore.sql   # Bloque 2: DDL (DROP TABLE IF EXISTS + 25 tablas), Vistas, Funciones, Cursores y SPs
+│   ├── 02_ddl_plsql_bikestore.sql   # Bloque 2: DDL (DROP TABLE IF EXISTS + 25 tablas), Vistas, Funciones, Cursores y SPs
+│   └── 03_sp_crud_frontend.sql      # Bloque 3: SPs del front-end (Clientes, Productos, Inventario, Órdenes) + datos demo
 ├── .gitignore
 └── README.md
 ```
@@ -76,10 +85,24 @@ Para probar el inicio de sesión desde `public/login.php` (tabla `bike_usuarios_
    - Ejecutar `sql/01_dcl_usuarios_roles.sql`.
 2. **En Oracle SQL Developer (conectado como `bike_owner` o `ADMIN`):**
    - Ejecutar `sql/02_ddl_plsql_bikestore.sql`.
-3. **En el servidor web PHP (XAMPP / Apache / PHP Built-in Server):**
+3. **En Oracle SQL Developer (conectado como `bike_owner` o `ADMIN`), después del paso 2:**
+   - Ejecutar `sql/03_sp_crud_frontend.sql` (SPs de Clientes, Productos, Inventario y Órdenes + datos demo; se puede re-ejecutar).
+4. **En el servidor web PHP (XAMPP / Apache / PHP Built-in Server):**
    - Habilitar la extensión `pdo_oci` (y opcionalmente `oci8`) en `php.ini`.
    - Iniciar el servidor local desde la raíz del proyecto:
      ```bash
      php -S localhost:8000 -t public
      ```
    - Abrir en el navegador: `http://localhost:8000/login.php`.
+
+---
+
+## 🧭 Permisos por rol en el Front-End (PHP)
+
+| Rol de la aplicación | Clientes | Productos | Inventario | Órdenes | Accesos y bitácora |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `ADMINISTRADOR` / `DESARROLLADOR` | Editar | Editar | Editar | Editar | Ver |
+| `VENTAS` (`vendedor1`) | Editar | Solo lectura | Solo lectura | Editar | — |
+| `INVENTARIO` (`bodega1`) | — | Editar | Editar | — | — |
+
+El permiso se valida en el servidor en cada página y en cada POST (no solo se oculta el botón).
