@@ -278,9 +278,6 @@ BEGIN
 END;
 /
 
-
-
-
 -- genera factura al facturar
 CREATE OR REPLACE TRIGGER trg_orden_facturada_genera_factura
 AFTER UPDATE OF estado_orden ON bike_orden
@@ -302,5 +299,60 @@ BEGIN
 
     INSERT INTO bike_facturacion (orden_id, total_factura, precios_id, id_estado)
     VALUES (:NEW.orden_id, v_total, v_precio_id, pkg_util.fn_id_estado('ACTIVO'));
+END;
+/
+
+-- solo ordenes pendientes
+CREATE OR REPLACE TRIGGER trg_detalle_valida_orden
+BEFORE INSERT OR UPDATE OR DELETE ON bike_detalle_orden
+FOR EACH ROW
+DECLARE
+    v_estado VARCHAR2(25);
+BEGIN
+    SELECT estado_orden INTO v_estado
+      FROM bike_orden
+     WHERE orden_id = NVL(:NEW.orden_id, :OLD.orden_id);
+
+    IF v_estado <> 'PENDIENTE' THEN
+        RAISE_APPLICATION_ERROR(-20030, 'solo se modifica el detalle de ordenes pendientes');
+    END IF;
+END;
+/
+
+-- bloquea ordenes cerradas
+CREATE OR REPLACE TRIGGER trg_orden_transicion_estado
+BEFORE UPDATE OF estado_orden ON bike_orden
+FOR EACH ROW
+WHEN (OLD.estado_orden <> NEW.estado_orden)
+BEGIN
+    IF :OLD.estado_orden IN ('FACTURADA', 'CANCELADA') THEN
+        RAISE_APPLICATION_ERROR(-20031, 'la orden esta cerrada y no puede cambiar de estado');
+    END IF;
+END;
+/
+
+-- auditoria de precios
+CREATE OR REPLACE TRIGGER trg_auditoria_precio
+AFTER INSERT OR UPDATE OF fecha_fin ON bike_precio
+FOR EACH ROW
+BEGIN
+    IF INSERTING THEN
+        INSERT INTO bike_auditoria_precios (precio_id, producto_id, tipo_precio_id, precio, accion, fecha_inicio, fecha_fin)
+        VALUES (:NEW.precio_id, :NEW.producto_id, :NEW.tipo_precio_id, :NEW.precio, 'ALTA', :NEW.fecha_inicio, :NEW.fecha_fin);
+    ELSIF :OLD.fecha_fin IS NULL AND :NEW.fecha_fin IS NOT NULL THEN
+        INSERT INTO bike_auditoria_precios (precio_id, producto_id, tipo_precio_id, precio, accion, fecha_inicio, fecha_fin)
+        VALUES (:NEW.precio_id, :NEW.producto_id, :NEW.tipo_precio_id, :NEW.precio, 'CIERRE', :NEW.fecha_inicio, :NEW.fecha_fin);
+    END IF;
+END;
+/
+
+-- bloqueo por intentos
+CREATE OR REPLACE TRIGGER trg_usuario_bloqueo
+BEFORE UPDATE OF intentos_fallidos ON bike_usuarios_sistema
+FOR EACH ROW
+BEGIN
+    IF :NEW.intentos_fallidos >= pkg_seguridad.c_max_intentos THEN
+        :NEW.id_estado := pkg_util.fn_id_estado('INACTIVO');
+    END IF;
 END;
 /
