@@ -356,3 +356,9 @@ BEGIN
     END IF;
 END;
 /
+
+-- permisos por rol
+GRANT EXECUTE ON pkg_util       TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON pkg_inventario TO rol_admin_bike, rol_desarrollador_bike, rol_inventario_bike, rol_ventas_bike;
+GRANT EXECUTE ON pkg_ventas     TO rol_admin_bike, rol_desarrollador_bike, rol_ventas_bike;
+GRANT EXECUTE ON pkg_seguridad  TO rol_admin_bike, rol_desarrollador_bike;
