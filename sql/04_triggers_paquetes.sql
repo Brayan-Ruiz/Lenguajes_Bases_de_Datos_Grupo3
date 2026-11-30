@@ -38,6 +38,10 @@ CREATE INDEX IF NOT EXISTS ix_precio_producto ON bike_precio (producto_id);
 CREATE INDEX IF NOT EXISTS ix_inventario_producto ON bike_inventario (producto_id);
 
 
+
+
+
+
 -- funciones de apoyo
 CREATE OR REPLACE PACKAGE pkg_util AS
     FUNCTION fn_id_estado (p_nombre IN VARCHAR2) RETURN NUMBER;
@@ -216,4 +220,60 @@ CREATE OR REPLACE PACKAGE BODY pkg_seguridad AS
             p_mensaje := 'error al desbloquear usuario: ' || SUBSTR(SQLERRM, 1, 300);
     END sp_desbloquear_usuario;
 END pkg_seguridad;
+/
+
+-- descuenta stock al vender
+CREATE OR REPLACE TRIGGER trg_detalle_descuenta_stock
+AFTER INSERT OR UPDATE OF cantidad OR DELETE ON bike_detalle_orden
+FOR EACH ROW
+DECLARE
+    v_tienda_id   NUMBER;
+    v_producto_id NUMBER;
+    v_delta       NUMBER;
+BEGIN
+    SELECT tienda_id INTO v_tienda_id
+      FROM bike_orden
+     WHERE orden_id = NVL(:NEW.orden_id, :OLD.orden_id);
+
+    IF INSERTING THEN
+        v_producto_id := :NEW.producto_id;
+        v_delta       := -:NEW.cantidad;
+    ELSIF DELETING THEN
+        v_producto_id := :OLD.producto_id;
+        v_delta       := :OLD.cantidad;
+    ELSE
+        v_producto_id := :NEW.producto_id;
+        v_delta       := :OLD.cantidad - :NEW.cantidad;
+    END IF;
+
+    UPDATE bike_inventario
+       SET cantidad_disponible = cantidad_disponible + v_delta
+     WHERE tienda_id = v_tienda_id
+       AND producto_id = v_producto_id
+       AND cantidad_disponible + v_delta >= 0;
+
+    IF SQL%ROWCOUNT = 0 THEN
+        RAISE_APPLICATION_ERROR(-20010, 'stock insuficiente o producto sin inventario');
+    END IF;
+END;
+/
+
+-- devuelve stock al cancelar
+CREATE OR REPLACE TRIGGER trg_orden_cancelada_devuelve_stock
+AFTER UPDATE OF estado_orden ON bike_orden
+FOR EACH ROW
+WHEN (NEW.estado_orden = 'CANCELADA' AND OLD.estado_orden <> 'CANCELADA')
+BEGIN
+    FOR reg IN (
+        SELECT producto_id, SUM(cantidad) AS cantidad
+          FROM bike_detalle_orden
+         WHERE orden_id = :NEW.orden_id
+         GROUP BY producto_id
+    ) LOOP
+        UPDATE bike_inventario
+           SET cantidad_disponible = cantidad_disponible + reg.cantidad
+         WHERE tienda_id = :NEW.tienda_id
+           AND producto_id = reg.producto_id;
+    END LOOP;
+END;
 /
