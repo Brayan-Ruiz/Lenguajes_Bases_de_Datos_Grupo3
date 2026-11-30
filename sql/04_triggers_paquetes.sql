@@ -277,3 +277,30 @@ BEGIN
     END LOOP;
 END;
 /
+
+
+
+
+-- genera factura al facturar
+CREATE OR REPLACE TRIGGER trg_orden_facturada_genera_factura
+AFTER UPDATE OF estado_orden ON bike_orden
+FOR EACH ROW
+WHEN (NEW.estado_orden = 'FACTURADA' AND OLD.estado_orden <> 'FACTURADA')
+DECLARE
+    v_total     NUMBER(12,2);
+    v_precio_id NUMBER;
+BEGIN
+    v_total := pkg_ventas.fn_total_orden(:NEW.orden_id);
+
+    IF v_total = 0 THEN
+        RAISE_APPLICATION_ERROR(-20020, 'la orden no tiene productos para facturar');
+    END IF;
+
+    SELECT MIN(precio_id) INTO v_precio_id
+      FROM bike_detalle_orden
+     WHERE orden_id = :NEW.orden_id;
+
+    INSERT INTO bike_facturacion (orden_id, total_factura, precios_id, id_estado)
+    VALUES (:NEW.orden_id, v_total, v_precio_id, pkg_util.fn_id_estado('ACTIVO'));
+END;
+/
