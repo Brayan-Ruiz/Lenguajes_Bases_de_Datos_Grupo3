@@ -166,6 +166,12 @@ El permiso se valida en el servidor en cada página y en cada POST (no solo se o
 
 > Usuario bloqueado: se reactiva con `pkg_seguridad.sp_desbloquear_usuario(usuario_id, p_ok, p_mensaje)`.
 
+**Avisos importantes**
+
+> ⚠️ **Historial de precios:** cada vez que se ejecuta el 04, la tabla `bike_auditoria_precios` se borra y se crea de nuevo vacia. Es decir, se pierde el registro de cambios de precio que se tenia hasta ese momento. Los precios de los productos no se tocan, solo su historial.
+
+> ⚠️ **Login con Oracle real:** si el login muestra "ACCESO CONCEDIDO" pero no deja entrar, el problema esta en `config/conexion.php`: el id del usuario no regresa desde Oracle porque el parametro de salida esta definido como numero (`PDO::PARAM_INT`). Se arregla definiendolo como texto (`PDO::PARAM_STR`). En el modo simulacion esto no se nota, solo pasa conectado a Oracle de verdad.
+
 **Pruebas ACID (`05_pruebas_acid.sql`)**
 
 | Propiedad | Prueba |
