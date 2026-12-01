@@ -26,7 +26,9 @@ bike-store/
 ├── sql/
 │   ├── 01_dcl_usuarios_roles.sql    # Bloque 1: DCL (Esquema bike_owner, roles y usuarios Oracle)
 │   ├── 02_ddl_plsql_bikestore.sql   # Bloque 2: DDL (DROP TABLE IF EXISTS + 25 tablas), Vistas, Funciones, Cursores y SPs
-│   └── 03_sp_crud_frontend.sql      # Bloque 3: SPs del front-end (Clientes, Productos, Inventario, Órdenes) + datos demo
+│   ├── 03_sp_crud_frontend.sql      # Bloque 3: SPs del front-end (Clientes, Productos, Inventario, Órdenes) + datos demo
+│   ├── 04_triggers_paquetes.sql     # Bloque 4: Paquetes PL/SQL, triggers, auditoria de precios e integridad
+│   └── 05_pruebas_acid.sql          # Pruebas de atomicidad, consistencia, aislamiento y durabilidad
 ├── .gitignore
 └── README.md
 ```
@@ -87,13 +89,36 @@ Para probar el inicio de sesión desde `public/login.php` (tabla `bike_usuarios_
    - Ejecutar `sql/02_ddl_plsql_bikestore.sql`.
 3. **En Oracle SQL Developer (conectado como `bike_owner` o `ADMIN`), después del paso 2:**
    - Ejecutar `sql/03_sp_crud_frontend.sql` (SPs de Clientes, Productos, Inventario y Órdenes + datos demo; se puede re-ejecutar).
-4. **En el servidor web PHP (XAMPP / Apache / PHP Built-in Server):**
+4. **En Oracle SQL Developer (conectado como `bike_owner`), después del paso 3:**
+   - Ejecutar `sql/04_triggers_paquetes.sql` (paquetes, triggers, auditoria de precios e integridad).
+   - Opcional: `sql/05_pruebas_acid.sql` para demostrar las propiedades ACID.
+5. **En el servidor web PHP (XAMPP / Apache / PHP Built-in Server):**
    - Habilitar la extensión `pdo_oci` (y opcionalmente `oci8`) en `php.ini`.
    - Iniciar el servidor local desde la raíz del proyecto:
      ```bash
      php -S localhost:8000 -t public
      ```
    - Abrir en el navegador: `http://localhost:8000/login.php`.
+
+> Si se vuelve a ejecutar el 02, hay que ejecutar de nuevo el 03 y el 04: el 02 borra las tablas y con ellas los triggers.
+
+### Instalacion local (Oracle Free en Docker + XAMPP en Windows)
+
+- La base se puede levantar con Docker: `docker start oracle-free` (Service name `FREEPDB1`).
+- En Oracle Free / XE no existe el tablespace `DATA`. Despues del 01, ejecutar como SYSTEM:
+  ```sql
+  ALTER USER bike_owner QUOTA UNLIMITED ON USERS;
+  ```
+- Conexion PHP con Oracle:
+  1. Descargar Oracle Instant Client Basic (x64) y descomprimirlo en `C:\oracle\`.
+  2. Agregar al PATH la carpeta que contiene `oci.dll` (ej. `C:\oracle\...\instantclient_23_26`).
+  3. En `C:\xampp\php\php.ini` activar `extension=oci8_19` y `extension=pdo_oci`.
+  4. Verificar: `C:\xampp\php\php.exe -m | findstr /i oci` (deben salir `oci8` y `PDO_OCI`).
+  5. Iniciar el servidor apuntando a la base local:
+     ```
+     $env:ORACLE_SERVICE="FREEPDB1"
+     C:\xampp\php\php.exe -S localhost:8000 -t public
+     ```
 
 ---
 
@@ -106,3 +131,52 @@ Para probar el inicio de sesión desde `public/login.php` (tabla `bike_usuarios_
 | `INVENTARIO` (`bodega1`) | — | Editar | Editar | — | — |
 
 El permiso se valida en el servidor en cada página y en cada POST (no solo se oculta el botón).
+
+---
+
+## ⚙️ Bloque 4: Paquetes, Triggers e Integridad (`04_triggers_paquetes.sql`)
+
+**Estructura e integridad**
+- `bike_auditoria_precios`: historial de precios (ALTA / CIERRE) con usuario y fecha.
+- `uk_factura_orden`: una sola factura por orden.
+- Indices sobre llaves foraneas de orden, detalle, precio e inventario.
+
+**Paquetes PL/SQL**
+
+| Paquete | Contenido | Roles con EXECUTE |
+| :--- | :--- | :--- |
+| `pkg_util` | `fn_id_estado`, `fn_precio_vigente_id` | admin, desarrollador |
+| `pkg_inventario` | `fn_stock_disponible`, `sp_productos_bajo_stock` (cursor), `sp_listar_auditoria_precios` (cursor) | admin, desarrollador, inventario, ventas |
+| `pkg_ventas` | `fn_total_orden`, `sp_reporte_ventas_tienda` (cursor), `sp_listar_facturas` (cursor) | admin, desarrollador, ventas |
+| `pkg_seguridad` | `c_max_intentos` (5), `fn_intentos_restantes`, `sp_desbloquear_usuario` | admin, desarrollador |
+
+**Triggers**
+
+| Trigger | Evento | Efecto |
+| :--- | :--- | :--- |
+| `trg_detalle_descuenta_stock` | INSERT / UPDATE / DELETE en `bike_detalle_orden` | Rebaja o devuelve stock en `bike_inventario`; bloquea la venta sin stock |
+| `trg_orden_cancelada_devuelve_stock` | Orden pasa a `CANCELADA` | Devuelve el stock de todas sus lineas (cursor FOR LOOP) |
+| `trg_orden_facturada_genera_factura` | Orden pasa a `FACTURADA` | Crea el registro en `bike_facturacion` con el total de la orden |
+| `trg_detalle_valida_orden` | INSERT / UPDATE / DELETE en `bike_detalle_orden` | Solo permite modificar el detalle de ordenes `PENDIENTE` |
+| `trg_orden_transicion_estado` | Cambio de `estado_orden` | Impide cambiar el estado de ordenes `FACTURADA` o `CANCELADA` |
+| `trg_auditoria_precio` | INSERT / cierre de precio en `bike_precio` | Registra ALTA y CIERRE en `bike_auditoria_precios` |
+| `trg_usuario_bloqueo` | Aumento de `intentos_fallidos` | Pasa el usuario a `INACTIVO` al llegar a 5 intentos fallidos |
+
+> Los SPs del 03 no tocan el inventario ni la facturacion: el rebajo, la devolucion de stock y la factura los hacen estos triggers.
+
+> Usuario bloqueado: se reactiva con `pkg_seguridad.sp_desbloquear_usuario(usuario_id, p_ok, p_mensaje)`.
+
+**Avisos importantes**
+
+> ⚠️ **Historial de precios:** cada vez que se ejecuta el 04, la tabla `bike_auditoria_precios` se borra y se crea de nuevo vacia. Es decir, se pierde el registro de cambios de precio que se tenia hasta ese momento. Los precios de los productos no se tocan, solo su historial.
+
+> ⚠️ **Login con Oracle real:** si el login muestra "ACCESO CONCEDIDO" pero no deja entrar, el problema esta en `config/conexion.php`: el id del usuario no regresa desde Oracle porque el parametro de salida esta definido como numero (`PDO::PARAM_INT`). Se arregla definiendolo como texto (`PDO::PARAM_STR`). En el modo simulacion esto no se nota, solo pasa conectado a Oracle de verdad.
+
+**Pruebas ACID (`05_pruebas_acid.sql`)**
+
+| Propiedad | Prueba |
+| :--- | :--- |
+| Atomicidad | Orden con una linea valida y otra sin stock: el trigger la rechaza y el ROLLBACK deshace todo |
+| Consistencia | Venta sin stock, stock negativo (CHECK) y factura duplicada (UNIQUE) son rechazados |
+| Aislamiento | Dos sesiones (`Ctrl+Shift+N`): lectura consistente y bloqueo de fila (pasos manuales comentados) |
+| Durabilidad | Orden confirmada que persiste despues de `docker restart oracle-free` |
