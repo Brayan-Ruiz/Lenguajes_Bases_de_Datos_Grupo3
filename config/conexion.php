@@ -1,10 +1,10 @@
 <?php
 /**
- * CURSO: SC-504 Lenguajes de Base de Datos - Segundo Avance
+ * CURSO: SC-504 Lenguajes de Base de Datos - Defensa Final
  * PROYECTO: Sistema Transaccional "Bike Store"
  * ARCHIVO: config/conexion.php
  * DESCRIPCIÓN: Conexión segura a Oracle Database mediante PDO (PDO_OCI)
- *              y soporte nativo para cursores SYS_REFCURSOR.
+ *              y soporte nativo para cursores SYS_REFCURSOR y paquetes PL/SQL.
  *              Incluye emulador PL/SQL de respaldo automático si el listener
  *              de Oracle no está activo durante pruebas de interfaz local.
  */
@@ -102,27 +102,28 @@ class ConexionOracle
             $stmt->bindParam(':p_username', $username, PDO::PARAM_STR);
             $stmt->bindParam(':p_password', $password, PDO::PARAM_STR);
 
-            // Parámetros OUT
-            $usuarioId      = null;
+            // Parámetros OUT (En PDO_OCI deben enlazarse como PDO::PARAM_STR para retornar valores NUMBER correctamente)
+            $usuarioId      = '';
             $nombreCompleto = '';
             $nombreRol      = '';
-            $totalAccesos   = 0;
+            $totalAccesos   = '';
             $resultado      = '';
 
-            $stmt->bindParam(':p_usuario_id', $usuarioId, PDO::PARAM_INT | PDO::PARAM_INPUT_OUTPUT, 32);
+            $stmt->bindParam(':p_usuario_id', $usuarioId, PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, 32);
             $stmt->bindParam(':p_nombre_completo', $nombreCompleto, PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, 100);
             $stmt->bindParam(':p_nombre_rol', $nombreRol, PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, 50);
-            $stmt->bindParam(':p_total_accesos', $totalAccesos, PDO::PARAM_INT | PDO::PARAM_INPUT_OUTPUT, 32);
+            $stmt->bindParam(':p_total_accesos', $totalAccesos, PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, 32);
             $stmt->bindParam(':p_resultado', $resultado, PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT, 200);
 
             $stmt->execute();
 
+            $uid = trim((string)$usuarioId);
             return [
-                'usuario_id'      => $usuarioId !== null ? (int)$usuarioId : null,
-                'nombre_completo' => $nombreCompleto,
-                'nombre_rol'      => $nombreRol,
+                'usuario_id'      => ($uid !== '' && ctype_digit($uid)) ? (int)$uid : null,
+                'nombre_completo' => trim((string)$nombreCompleto),
+                'nombre_rol'      => trim((string)$nombreRol),
                 'total_accesos'   => (int)$totalAccesos,
-                'resultado'       => $resultado,
+                'resultado'       => trim((string)$resultado),
             ];
         } catch (Throwable $e) {
             self::$modoSimulacion = true;

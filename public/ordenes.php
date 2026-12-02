@@ -107,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$ordenes = $clientes = $tiendas = $productos = $lineas = [];
+$ordenes = $clientes = $tiendas = $productos = $lineas = $facturas = [];
 $orden = null;
 try {
     $ordenes = ConexionOracle::ejecutarCursor('bike_owner.sp_listar_ordenes', [null]);
@@ -129,6 +129,11 @@ try {
         } else {
             $lineas = ConexionOracle::ejecutarCursor('bike_owner.sp_listar_detalle_orden', [$detalleId]);
         }
+    }
+    try {
+        $facturas = ConexionOracle::ejecutarCursor('bike_owner.pkg_ventas.sp_listar_facturas');
+    } catch (Throwable $pkgErr) {
+        $facturas = [];
     }
 } catch (Throwable $e) {
     $errores[] = $e->getMessage();
@@ -268,6 +273,31 @@ bikeErrores($errores);
                 <td class="num"><?= h(fmtMoneda($o['total'])) ?></td>
                 <td><span class="tag <?= $o['estado_orden'] === 'CANCELADA' ? 'tag-mal' : ($o['estado_orden'] === 'PENDIENTE' ? 'tag-aviso' : 'tag-ok') ?>"><?= h($o['estado_orden']) ?></span></td>
                 <td><a class="btn-sec" href="ordenes.php?detalle=<?= (int)$o['orden_id'] ?>"><?= $puedeEditar ? 'Ver / Editar' : 'Ver' ?></a></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    </div>
+</div>
+
+<div class="section-card">
+    <h2>Facturas generadas automáticamente (Paquete: <code>pkg_ventas.sp_listar_facturas</code>)</h2>
+    <p class="nota">Se generan automáticamente por el trigger <code>trg_orden_facturada_genera_factura</code> cuando una orden cambia a estado <code>FACTURADA</code>.</p>
+    <div class="tabla-scroll">
+    <table>
+        <thead>
+            <tr><th>Factura #</th><th>Orden #</th><th>Cliente</th><th>Tienda</th><th>Fecha</th><th class="num">Total facturado</th></tr>
+        </thead>
+        <tbody>
+        <?php if ($facturas === []): ?><tr><td colspan="6">Aún no se han generado facturas (facture una orden para ver el trigger en acción).</td></tr><?php endif; ?>
+        <?php foreach ($facturas as $fac): ?>
+            <tr>
+                <td><strong>#<?= (int)$fac['factura_id'] ?></strong></td>
+                <td>#<?= (int)$fac['orden_id'] ?></td>
+                <td><?= h($fac['cliente']) ?></td>
+                <td><?= h($fac['nombre_tienda']) ?></td>
+                <td><?= h($fac['fecha_factura']) ?></td>
+                <td class="num"><strong><?= h(fmtMoneda($fac['total_factura'])) ?></strong></td>
             </tr>
         <?php endforeach; ?>
         </tbody>

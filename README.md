@@ -1,7 +1,7 @@
-# 🚲 Sistema Transaccional Bike Store — Segundo Avance (SC-504)
+# 🚲 Sistema Transaccional Bike Store — Defensa Final (SC-504)
 
-Repositorio oficial del **Segundo Avance del Proyecto** del curso **SC-504: Lenguajes de Base de Datos** (Universidad Fidélitas).  
-El sistema implementa una arquitectura transaccional con **Oracle Database (PL/SQL)** en el backend de datos y **PHP 8+ (PDO_OCI / OCI8)** en la capa de aplicación, cumpliendo estrictamente con la normativa de **cero consultas `SELECT` directas** desde el código fuente de la aplicación.
+Repositorio oficial del **Proyecto Final (Semana 15)** del curso **SC-504: Lenguajes de Base de Datos** (Universidad Fidélitas, Grupo 3).  
+El sistema implementa una arquitectura transaccional con **Oracle Database (PL/SQL)** en el backend de datos y **PHP 8+ (PDO_OCI / OCI8)** en la capa de aplicación, cumpliendo estrictamente con la normativa de **cero consultas `SELECT`, `INSERT`, `UPDATE` o `DELETE` directas** desde PHP.
 
 ---
 
@@ -24,11 +24,13 @@ bike-store/
 ├── includes/
 │   └── layout.php                   # Sesión, permisos por rol, CSRF, mensajes flash y plantilla (sin SQL)
 ├── sql/
-│   ├── 01_dcl_usuarios_roles.sql    # Bloque 1: DCL (Esquema bike_owner, roles y usuarios Oracle)
+│   ├── 01_dcl_usuarios_roles.sql    # Bloque 1: DCL (Esquema bike_owner, roles y cuotas automáticas DATA/USERS)
 │   ├── 02_ddl_plsql_bikestore.sql   # Bloque 2: DDL (DROP TABLE IF EXISTS + 25 tablas), Vistas, Funciones, Cursores y SPs
 │   ├── 03_sp_crud_frontend.sql      # Bloque 3: SPs del front-end (Clientes, Productos, Inventario, Órdenes) + datos demo
-│   ├── 04_triggers_paquetes.sql     # Bloque 4: Paquetes PL/SQL, triggers, auditoria de precios e integridad
-│   └── 05_pruebas_acid.sql          # Pruebas de atomicidad, consistencia, aislamiento y durabilidad
+│   ├── 04_triggers_paquetes.sql     # Bloque 4: 4 Paquetes PL/SQL, 7 Triggers, auditoría de precios e integridad
+│   └── 05_pruebas_acid.sql          # Bloque 5: Pruebas de Atomicidad, Consistencia, Aislamiento y Durabilidad
+├── instalar_bd.bat                  # Despliegue automatizado secuencial de los scripts SQL (SQL*Plus / SQLcl / Docker)
+├── iniciar_servidor_php.bat         # Arranque rápido del servidor local PHP 8+ en http://localhost:8000/login.php
 ├── .gitignore
 └── README.md
 ```
@@ -170,7 +172,9 @@ El permiso se valida en el servidor en cada página y en cada POST (no solo se o
 
 > ⚠️ **Historial de precios:** cada vez que se ejecuta el 04, la tabla `bike_auditoria_precios` se borra y se crea de nuevo vacia. Es decir, se pierde el registro de cambios de precio que se tenia hasta ese momento. Los precios de los productos no se tocan, solo su historial.
 
-> ⚠️ **Login con Oracle real:** si el login muestra "ACCESO CONCEDIDO" pero no deja entrar, el problema esta en `config/conexion.php`: el id del usuario no regresa desde Oracle porque el parametro de salida esta definido como numero (`PDO::PARAM_INT`). Se arregla definiendolo como texto (`PDO::PARAM_STR`). En el modo simulacion esto no se nota, solo pasa conectado a Oracle de verdad.
+> ✅ **Login con Oracle real (Corregido):** En `config/conexion.php`, los parámetros `OUT` numéricos (`:p_usuario_id` y `:p_total_accesos`) de `sp_validar_login` fueron corregidos a `PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT` para total compatibilidad con `PDO_OCI` contra Oracle real.
+
+> 🚀 **Despliegue Automatizado (`.bat`):** Puede ejecutar toda la secuencia (`01` $\rightarrow$ `02` $\rightarrow$ `03` $\rightarrow$ `04` + validación de objetos compilados + `05` opcional) haciendo doble clic en `instalar_bd.bat`. Compatible con SQL*Plus, SQLcl y contenedor Docker `oracle-free`.
 
 **Pruebas ACID (`05_pruebas_acid.sql`)**
 

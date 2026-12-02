@@ -767,10 +767,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON bike_usuarios_sistema TO rol_admin_bike,
 GRANT SELECT ON bike_bitacora_accesos TO rol_admin_bike, rol_desarrollador_bike;
 
 GRANT EXECUTE ON sp_validar_login TO rol_admin_bike, rol_desarrollador_bike, rol_ventas_bike, rol_inventario_bike;
-GRANT EXECUTE ON sp_listar_usuarios_acceso TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_insertar_rol_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_actualizar_rol_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_desactivar_rol_sistema TO rol_admin_bike, rol_desarrollador_bike;
 GRANT EXECUTE ON sp_listar_roles_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_insertar_usuario_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_actualizar_usuario_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_desactivar_usuario_sistema TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON sp_listar_usuarios_acceso TO rol_admin_bike, rol_desarrollador_bike;
 GRANT EXECUTE ON sp_listar_estadisticas_roles TO rol_admin_bike, rol_desarrollador_bike;
 GRANT EXECUTE ON sp_listar_bitacora_accesos TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON fn_obtener_conteo_accesos TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON fn_obtener_rol_usuario TO rol_admin_bike, rol_desarrollador_bike;
+GRANT EXECUTE ON fn_usuario_esta_activo TO rol_admin_bike, rol_desarrollador_bike;
 
 GRANT SELECT ON bike_producto TO rol_ventas_bike;
 GRANT SELECT ON bike_precio TO rol_ventas_bike;

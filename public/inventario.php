@@ -55,12 +55,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$inventario = $tiendas = $productos = [];
+$inventario = $tiendas = $productos = $bajoStock = $auditoriaPrecios = [];
 try {
     $inventario = ConexionOracle::ejecutarCursor('bike_owner.sp_listar_inventario');
     if ($puedeEditar) {
         $tiendas   = ConexionOracle::ejecutarCursor('bike_owner.sp_listar_tiendas');
         $productos = ConexionOracle::ejecutarCursor('bike_owner.sp_listar_productos', [null]);
+    }
+    try {
+        $bajoStock        = ConexionOracle::ejecutarCursor('bike_owner.pkg_inventario.sp_productos_bajo_stock', [5]);
+        $auditoriaPrecios = ConexionOracle::ejecutarCursor('bike_owner.pkg_inventario.sp_listar_auditoria_precios', [null]);
+    } catch (Throwable $pkgErr) {
+        $bajoStock = [];
+        $auditoriaPrecios = [];
     }
 } catch (Throwable $e) {
     $errores[] = $e->getMessage();
@@ -122,6 +129,59 @@ bikeErrores($errores);
                 <?php if ($puedeEditar): ?>
                     <td><a class="btn-sec" href="inventario.php?tienda=<?= (int)$i['tienda_id'] ?>&amp;producto=<?= (int)$i['producto_id'] ?>">Ajustar</a></td>
                 <?php endif; ?>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    </div>
+</div>
+
+<div class="section-card">
+    <h2>Alertas de bajo stock (&le; 5 unidades) (Paquete: <code>pkg_inventario.sp_productos_bajo_stock</code>)</h2>
+    <div class="tabla-scroll">
+    <table>
+        <thead>
+            <tr><th>Tienda</th><th>Código</th><th>Producto</th><th class="num">Disponible</th></tr>
+        </thead>
+        <tbody>
+        <?php if ($bajoStock === []): ?>
+            <tr><td colspan="4">Todos los productos tienen stock por encima del mínimo (5 unidades).</td></tr>
+        <?php endif; ?>
+        <?php foreach ($bajoStock as $bs): ?>
+            <tr>
+                <td><?= h($bs['nombre_tienda']) ?></td>
+                <td><code><?= h($bs['codigo_producto']) ?></code></td>
+                <td><strong><?= h($bs['nombre_producto']) ?></strong></td>
+                <td class="num"><span class="tag tag-mal"><?= (int)$bs['cantidad_disponible'] ?></span></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    </div>
+</div>
+
+<div class="section-card">
+    <h2>Auditoría automática de precios (Paquete: <code>pkg_inventario.sp_listar_auditoria_precios</code>)</h2>
+    <p class="nota">Alimentada por el trigger <code>trg_auditoria_precio</code> cada vez que se crea o actualiza el precio de un producto.</p>
+    <div class="tabla-scroll">
+    <table>
+        <thead>
+            <tr><th>ID</th><th>Producto</th><th class="num">Precio</th><th>Acción</th><th>Vigencia inicio</th><th>Vigencia fin</th><th>Usuario BD</th><th>Fecha registro</th></tr>
+        </thead>
+        <tbody>
+        <?php if ($auditoriaPrecios === []): ?>
+            <tr><td colspan="8">No hay cambios de precio auditados aún (actualice un precio en Productos para ver el trigger).</td></tr>
+        <?php endif; ?>
+        <?php foreach ($auditoriaPrecios as $ap): ?>
+            <tr>
+                <td>#<?= (int)$ap['auditoria_id'] ?></td>
+                <td><strong><?= h($ap['nombre_producto']) ?></strong></td>
+                <td class="num"><?= h(fmtMoneda($ap['precio'])) ?></td>
+                <td><span class="tag <?= ($ap['accion'] ?? '') === 'ALTA' ? 'tag-ok' : 'tag-aviso' ?>"><?= h($ap['accion']) ?></span></td>
+                <td><?= h($ap['fecha_inicio'] ?? '—') ?></td>
+                <td><?= h($ap['fecha_fin'] ?? 'Vigente') ?></td>
+                <td><code><?= h($ap['usuario_bd'] ?? '') ?></code></td>
+                <td><?= h($ap['fecha_registro'] ?? '') ?></td>
             </tr>
         <?php endforeach; ?>
         </tbody>
